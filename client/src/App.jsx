@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Bell, Check, ChevronDown, CreditCard, Eye, EyeOff, LayoutDashboard, LogIn, Menu, Plus, Search, Settings, Tags, Target, TrendingUp, UserPlus, WalletCards, X } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
+import { createTransaction, getTransactions, login, register } from './api'
 import './App.css'
 
 const formatCurrency = (value) => `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -81,10 +82,27 @@ function AuthScreen({ onContinue }) {
   const [mode, setMode] = useState('login')
   const [showPassword, setShowPassword] = useState(false)
   const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
-    onContinue(mode === 'register' && name.trim() ? name.trim() : 'Alex Morgan')
+    setError('')
+    setIsSubmitting(true)
+    try {
+      const response = mode === 'register'
+        ? await register({ name: name.trim(), email, password })
+        : await login({ email, password })
+      localStorage.setItem('finpulse_token', response.data.token)
+      localStorage.setItem('finpulse_user', JSON.stringify(response.data.user))
+      onContinue(response.data.user)
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Unable to connect to the FinPulse API')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return <div className="auth-shell">
@@ -95,10 +113,11 @@ function AuthScreen({ onContinue }) {
       <div className="auth-tabs"><button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}><LogIn size={15} /> Sign in</button><button type="button" className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}><UserPlus size={15} /> Create account</button></div>
       <form onSubmit={submit}>
         {mode === 'register' && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your full name" required /></label>}
-        <label>Email address<input type="email" placeholder="you@example.com" required /></label>
-        <label>Password<div className="password-field"><input type={showPassword ? 'text' : 'password'} placeholder="At least 6 characters" required minLength="6" /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+        <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
+        <label>Password<div className="password-field"><input type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" required minLength="6" /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         {mode === 'register' && <label className="check-label"><input type="checkbox" required /><span>I agree to the terms and privacy policy.</span></label>}
-        <button className="primary-button auth-submit" type="submit">{mode === 'login' ? 'Enter FinPulse' : 'Create my account'} <ArrowUpRight size={17} /></button>
+        {error && <p className="form-error">{error}</p>}
+        <button className="primary-button auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Connecting...' : mode === 'login' ? 'Enter FinPulse' : 'Create my account'} <ArrowUpRight size={17} /></button>
       </form>
       <div className="auth-trust"><Check size={14} /> Your data stays private and in your control.</div>
     </main>
@@ -107,8 +126,8 @@ function AuthScreen({ onContinue }) {
 
 function App() {
   void LegacyAuthScreen
-  const [isSignedIn, setIsSignedIn] = useState(true)
-  const [userName, setUserName] = useState('Alex Morgan')
+  const [isSignedIn, setIsSignedIn] = useState(() => Boolean(localStorage.getItem('finpulse_token')))
+  const [userName, setUserName] = useState(() => JSON.parse(localStorage.getItem('finpulse_user') || 'null')?.name || '')
   const [activeView, setActiveView] = useState('Overview')
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -117,18 +136,25 @@ function App() {
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
-  const displayName = userName || 'Alex Morgan'
+  const displayName = userName || 'FinPulse user'
   const initials = getInitials(displayName)
 
-  if (!isSignedIn) return <AuthScreen onContinue={(name) => { setUserName(name); setIsSignedIn(true) }} />
+  useEffect(() => {
+    if (!isSignedIn) return
+    getTransactions()
+      .then((response) => setTransactions(response.data.transactions.map((transaction) => ({ ...transaction, id: transaction._id, amount: transaction.type === 'income' ? transaction.amount : -transaction.amount, color: transaction.type === 'income' ? 'blue' : 'mint', icon: transaction.name[0].toUpperCase(), date: new Date(transaction.date).toLocaleDateString() }))))
+      .catch(() => {})
+  }, [isSignedIn])
+
+  if (!isSignedIn) return <AuthScreen onContinue={(user) => { setUserName(user.name); setIsSignedIn(true) }} />
 
   const addTransaction = (event) => {
     event.preventDefault()
     if (!form.name || !form.amount) return
     const amount = Number(form.amount) * (form.type === 'income' ? 1 : -1)
-    setTransactions([{ id: Date.now(), name: form.name, category: form.category, date: 'Just now', amount, color: form.type === 'income' ? 'blue' : 'mint', icon: form.name[0].toUpperCase() }, ...transactions])
-    setForm({ name: '', amount: '', category: 'Groceries', type: 'expense' })
-    setIsModalOpen(false)
+    createTransaction({ name: form.name, amount: Math.abs(amount), type: form.type, category: form.category })
+      .then((response) => { const transaction = response.data.transaction; setTransactions([{ ...transaction, id: transaction._id, amount, color: form.type === 'income' ? 'blue' : 'mint', icon: form.name[0].toUpperCase(), date: 'Just now' }, ...transactions]); setForm({ name: '', amount: '', category: 'Groceries', type: 'expense' }); setIsModalOpen(false) })
+      .catch(() => {})
   }
 
   const navItems = [
