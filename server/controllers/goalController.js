@@ -135,7 +135,7 @@ exports.contribute = async (req, res, next) => {
     const goal = await Goal.findOneAndUpdate(
       { _id: id, user: req.user.id },
       { $inc: { currentAmount: amount } },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     );
 
     if (!goal) {
